@@ -1,0 +1,26 @@
+<% layout("/layout/boilerplate.ejs") -%>
+<main class="container py-5">
+  <h1>Find your 3BHK group</h1>
+  <p>Try your preferences against six fictional student profiles. Each flatmate pays one third of the rent and travels the same route to campus.</p>
+  <% if (formError) { %><p role="alert" class="alert alert-danger"><%= formError %></p><% } %>
+  <form method="post" action="/groups" class="row g-3 mb-4">
+    <% for (const [key, label] of [["rent","Flat rent (₹ per month)"],["minutes","Flat to campus (minutes)"],["budget","Your monthly rent budget (₹)"],["commute","Your maximum commute (minutes)"]]) { %>
+      <label class="col-md-3"><%= label %><input class="form-control" type="number" name="<%= key %>" min="1" required value="<%= values[key] %>"></label>
+    <% } %>
+    <% for (const f of factors) { %>
+      <label class="col-md-4"><%= f.label %><select class="form-select" name="<%= f.key %>">
+        <% f.options.forEach((option, i) => { %><option value="<%= i %>" <%= values[f.key] === i ? "selected" : "" %>><%= option %></option><% }) %>
+      </select></label>
+    <% } %>
+    <div><button class="btn btn-danger">Find my group</button></div>
+  </form>
+  <% if (result) { %>
+    <h2><%= result.names.join(" + ") %></h2>
+    <p><strong><%= result.score %>% group compatibility</strong> is the lowest of the three pair scores. We chose the eligible group with the highest such score, using the total as a tie-breaker.</p>
+    <% for (const pair of result.pairs) { %>
+      <details class="border rounded p-2 mb-2"><summary><%= pair.names.join(" + ") %> · <%= pair.score %>%</summary>
+        <ul><% for (const r of pair.reasons) { %><li><%= r.label %> · <%= r.left %> / <%= r.right %> · <%= r.points %> of <%= r.weight %> points</li><% } %></ul>
+      </details>
+    <% } %>
+  <% } else if (submitted) { %><p role="status">No trio fits this rent and commute. Try a lower rent or a shorter trip.</p><% } %>
+</main>

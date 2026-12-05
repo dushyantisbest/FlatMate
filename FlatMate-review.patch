@@ -1,0 +1,412 @@
+diff --git a/monitoring/compose.yaml b/monitoring/compose.yaml
+new file mode 100644
+--- /dev/null
++++ b/monitoring/compose.yaml
+@@ -0,0 +1,12 @@
++services:
++  prometheus:
++    image: prom/prometheus:v3.5.0
++    ports: ["127.0.0.1:9090:9090"]
++    extra_hosts: ["host.docker.internal:host-gateway"]
++    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
++  grafana:
++    image: grafana/grafana:12.1.0
++    ports: ["127.0.0.1:3001:3000"]
++    volumes:
++      - ./provisioning:/etc/grafana/provisioning:ro
++      - ./dashboards:/var/lib/grafana/dashboards:ro
+diff --git a/monitoring/dashboards/matching.json b/monitoring/dashboards/matching.json
+new file mode 100644
+--- /dev/null
++++ b/monitoring/dashboards/matching.json
+@@ -0,0 +1,99 @@
++{
++  "uid": "flatmate-matching",
++  "title": "FlatMate matching",
++  "schemaVersion": 39,
++  "refresh": "5s",
++  "time": {
++    "from": "now-15m",
++    "to": "now"
++  },
++  "panels": [
++    {
++      "id": 1,
++      "type": "timeseries",
++      "title": "Requests since app start",
++      "datasource": {
++        "type": "prometheus",
++        "uid": "flatmate-prom"
++      },
++      "gridPos": {
++        "x": 0,
++        "y": 0,
++        "w": 24,
++        "h": 8
++      },
++      "fieldConfig": {
++        "defaults": {
++          "unit": "short",
++          "min": 0
++        },
++        "overrides": []
++      },
++      "targets": [
++        {
++          "expr": "sum by (operation) (flatmate_match_requests_total)",
++          "refId": "A",
++          "legendFormat": "{{operation}}"
++        }
++      ]
++    },
++    {
++      "id": 2,
++      "type": "timeseries",
++      "title": "Failed requests since app start",
++      "datasource": {
++        "type": "prometheus",
++        "uid": "flatmate-prom"
++      },
++      "gridPos": {
++        "x": 0,
++        "y": 8,
++        "w": 24,
++        "h": 8
++      },
++      "fieldConfig": {
++        "defaults": {
++          "unit": "short",
++          "min": 0
++        },
++        "overrides": []
++      },
++      "targets": [
++        {
++          "expr": "flatmate_match_requests_total{outcome=\"failed\"}",
++          "refId": "A",
++          "legendFormat": "{{operation}}"
++        }
++      ]
++    },
++    {
++      "id": 3,
++      "type": "timeseries",
++      "title": "Mean response time (1 minute)",
++      "datasource": {
++        "type": "prometheus",
++        "uid": "flatmate-prom"
++      },
++      "gridPos": {
++        "x": 0,
++        "y": 16,
++        "w": 24,
++        "h": 8
++      },
++      "fieldConfig": {
++        "defaults": {
++          "unit": "s",
++          "min": 0
++        },
++        "overrides": []
++      },
++      "targets": [
++        {
++          "expr": "sum by (operation) (rate(flatmate_match_duration_seconds_total[1m])) / (sum by (operation) (rate(flatmate_match_requests_total[1m])) > 0)",
++          "refId": "A",
++          "legendFormat": "{{operation}}"
++        }
++      ]
++    }
++  ]
++}
+diff --git a/monitoring/prometheus.yml b/monitoring/prometheus.yml
+new file mode 100644
+--- /dev/null
++++ b/monitoring/prometheus.yml
+@@ -0,0 +1,6 @@
++global:
++  scrape_interval: 5s
++scrape_configs:
++  - job_name: flatmate
++    static_configs:
++      - targets: ["host.docker.internal:8008"]
+diff --git a/monitoring/provisioning/dashboards/provider.yaml b/monitoring/provisioning/dashboards/provider.yaml
+new file mode 100644
+--- /dev/null
++++ b/monitoring/provisioning/dashboards/provider.yaml
+@@ -0,0 +1,6 @@
++apiVersion: 1
++providers:
++  - name: FlatMate
++    type: file
++    options:
++      path: /var/lib/grafana/dashboards
+diff --git a/monitoring/provisioning/datasources/prometheus.yaml b/monitoring/provisioning/datasources/prometheus.yaml
+new file mode 100644
+--- /dev/null
++++ b/monitoring/provisioning/datasources/prometheus.yaml
+@@ -0,0 +1,8 @@
++apiVersion: 1
++datasources:
++  - name: Prometheus
++    uid: flatmate-prom
++    type: prometheus
++    access: proxy
++    url: http://prometheus:9090
++    isDefault: true
+diff --git a/monitoring/README.md b/monitoring/README.md
+new file mode 100644
+--- /dev/null
++++ b/monitoring/README.md
+@@ -0,0 +1,16 @@
++# Run the FlatMate review demo on Windows
++
++Start your normally configured FlatMate checkout on port 8008:
++
++```powershell
++$env:ENABLE_MATCH_METRICS = "true"
++npm start
++```
++
++In a second terminal run `docker compose -f monitoring/compose.yaml up -d`. Open http://localhost:8008/groups and http://localhost:3001/d/flatmate-matching. Grafana's initial local credentials are admin/admin. Follow the first-login prompt.
++
++Submit the default form, then change sleep to Late, cleaning to Weekly and guests to Often. Expand each pair for the exact point breakdown. With the default budget, a monthly rent of 60000 yields no group. Six fictional candidates are used. An exact lifestyle preference match earns full points, adjacent choices earn half and opposite choices earn zero.
++
++Grafana refreshes every five seconds. Submit several searches after Prometheus starts scraping. The dashboard shows totals by operation, failures and the mean duration over one minute. For an HTTP 400 example run `curl.exe -X POST http://localhost:8008/groups`. A valid empty result counts as success. The counters measure one app process and reset when it restarts. Run this demo locally on a long-running Node process.
++
++Run tests with `node --test test/matching.test.js`. Stop monitoring with `docker compose -f monitoring/compose.yaml down`.
+diff --git a/routes/aiRoute.js b/routes/aiRoute.js
+--- a/routes/aiRoute.js
++++ b/routes/aiRoute.js
+@@ -3,6 +3,8 @@
+ import { renderChatbot, queryListings } from "../controller/ai.controller.js";
+ import { aiQueryValidation } from "../schemaValidation.js";
+ import ErrorHandlingExpress from "../utils/ErrorHandling.js";
++
++import { observeMatch } from "../utils/matchMetrics.js";
+ 
+ const router = express.Router();
+ 
+@@ -16,6 +18,6 @@
+ };
+ 
+ router.get("/", renderChatbot);
+-router.post("/query", validateAiQuery, queryListings);
++router.post("/query", observeMatch("listing_search"), validateAiQuery, queryListings);
+ 
+ export default router;
+diff --git a/routes/groupRoute.js b/routes/groupRoute.js
+new file mode 100644
+--- /dev/null
++++ b/routes/groupRoute.js
+@@ -0,0 +1,25 @@
++import express from "express";
++import { bestGroup, factors } from "../utils/groupMatching.js";
++import { observeMatch } from "../utils/matchMetrics.js";
++
++const router = express.Router();
++const defaults = { sleep: 0, clean: 0, guests: 0, rent: 21000, minutes: 20, budget: 8000, commute: 30 };
++router.get("/", (req, res) => res.render("groups", { factors, values: defaults, submitted: false, result: null, error: null }));
++
++router.post("/", observeMatch("group"), (req, res) => {
++  const values = {};
++  for (const key of Object.keys(defaults)) {
++    const raw = req.body?.[key];
++    const lifestyle = factors.some(f => f.key === key);
++    const value = Number(raw);
++    if (!["string", "number"].includes(typeof raw) || !/^\d+$/.test(String(raw)) ||
++        !Number.isSafeInteger(value) || (lifestyle ? value > 2 : value <= 0)) {
++      return res.status(400).render("groups", { factors, values: defaults, submitted: false, result: null, error: "Please enter valid preferences and positive whole numbers." });
++    }
++    values[key] = value;
++  }
++  const result = bestGroup({ ...values, name: "You" }, values.rent, values.minutes);
++  res.render("groups", { factors, values, submitted: true, result, error: null });
++});
++
++export default router;
+diff --git a/server.js b/server.js
+--- a/server.js
++++ b/server.js
+@@ -7,11 +7,16 @@
+ import userRoute from "./routes/userRoute.js";
+ import chatRoute from "./routes/chatRoute.js";
+ import aiRoute from "./routes/aiRoute.js";
++import groupRoute from "./routes/groupRoute.js";
++import { metrics } from "./utils/matchMetrics.js";
+ import { createServer } from "http";
+ import { initSocket } from "./utils/socket.js";
+ 
+ const server = createServer(app);
+ initSocket(server);
++
++if (process.env.ENABLE_MATCH_METRICS === "true") app.get("/metrics", metrics);
++app.use("/groups", groupRoute);
+ 
+ // Routes
+ app.get("/", (req, res) => {
+diff --git a/test/matching.test.js b/test/matching.test.js
+new file mode 100644
+--- /dev/null
++++ b/test/matching.test.js
+@@ -0,0 +1,33 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { EventEmitter } from "node:events";
++import { bestGroup, candidates, scorePair } from "../utils/groupMatching.js";
++import { metrics, observeMatch } from "../utils/matchMetrics.js";
++
++test("preferences change the best trio and budget and commute constrain eligibility", () => {
++  const person = { name: "You", budget: 8000, commute: 30, sleep: 0, clean: 0, guests: 0 };
++  const early = bestGroup(person, 21000, 20);
++  assert.deepEqual(early.names, ["You", "Aditi", "Meera"]);
++  assert.equal(early.score, 82.5);
++  const late = bestGroup({ ...person, sleep: 2, clean: 2, guests: 2 }, 21000, 20);
++  assert.deepEqual(late.names, ["You", "Kabir", "Rohan"]);
++  assert.equal(bestGroup(person, 60000, 20), null);
++  assert.equal(bestGroup(person, 21000, 31), null);
++  assert.equal(bestGroup(person, 21000, 20, [candidates[0]]), null);
++  assert.equal(scorePair(candidates[0], candidates[1]).score, 0);
++});
++
++test("metrics count completed, invalid and aborted requests once", () => {
++  const middleware = observeMatch("group");
++  for (const [finished, status] of [[true, 200], [true, 400], [false, 200]]) {
++    const res = Object.assign(new EventEmitter(), { writableFinished: finished, statusCode: status });
++    middleware({}, res, () => {});
++    if (finished) res.emit("finish");
++    res.emit("close");
++  }
++  let output;
++  metrics({}, { set() { return this; }, send(s) { output = s; } });
++  assert.match(output, /outcome="success"} 1\n/);
++  assert.match(output, /outcome="failed"} 2\n/);
++  assert.match(output, /duration_seconds_total\{operation="group"} [\d.e+-]+\n/);
++});
+diff --git a/utils/groupMatching.js b/utils/groupMatching.js
+new file mode 100644
+--- /dev/null
++++ b/utils/groupMatching.js
+@@ -0,0 +1,40 @@
++export const factors = [
++  { key: "sleep", label: "Sleep schedule", options: ["Early", "Flexible", "Late"], weight: 40 },
++  { key: "clean", label: "Cleaning routine", options: ["Daily", "Alternate days", "Weekly"], weight: 35 },
++  { key: "guests", label: "Guest frequency", options: ["Rarely", "Weekends", "Often"], weight: 25 }
++];
++
++// Fictional profiles for a single 3BHK. Budget is INR/month per person.
++export const candidates = [
++  ["Aditi", 8500, 35, 0, 0, 0], ["Kabir", 9000, 25, 2, 2, 2],
++  ["Meera", 8000, 40, 0, 1, 0], ["Rohan", 8500, 30, 2, 1, 2],
++  ["Sara", 7500, 20, 1, 0, 1], ["Dev", 6500, 45, 1, 2, 1]
++].map(([name, budget, commute, sleep, clean, guests]) => ({ name, budget, commute, sleep, clean, guests }));
++
++export function scorePair(a, b) {
++  const reasons = factors.map(({ key, label, options, weight }) => ({
++    label, weight, left: options[a[key]], right: options[b[key]],
++    points: weight * (1 - Math.abs(a[key] - b[key]) / 2)
++  }));
++  return { names: [a.name, b.name], score: reasons.reduce((sum, r) => sum + r.points, 0), reasons };
++}
++
++export function bestGroup(person, rent, minutes, pool = candidates) {
++  const fits = p => p.budget >= rent / 3 && p.commute >= minutes;
++  if (!fits(person)) return null;
++  const eligible = pool.filter(fits);
++  let best = null;
++  for (let i = 0; i < eligible.length; i++) {
++    for (const b of eligible.slice(i + 1)) {
++      const a = eligible[i];
++      const pairs = [scorePair(person, a), scorePair(person, b), scorePair(a, b)];
++      const scores = pairs.map(p => p.score);
++      const score = Math.min(...scores);
++      const total = scores.reduce((sum, n) => sum + n, 0);
++      if (!best || score > best.score || (score === best.score && total > best.total)) {
++        best = { names: [person.name, a.name, b.name], pairs, score, total };
++      }
++    }
++  }
++  return best;
++}
+diff --git a/utils/matchMetrics.js b/utils/matchMetrics.js
+new file mode 100644
+--- /dev/null
++++ b/utils/matchMetrics.js
+@@ -0,0 +1,34 @@
++// Fixed labels keep personal data and search text out of Prometheus.
++const operations = new Map();
++export function observeMatch(operation) {
++  const counts = { success: 0, failed: 0, seconds: 0 };
++  operations.set(operation, counts);
++  return (req, res, next) => {
++    const start = process.hrtime.bigint();
++    let recorded = false;
++    function record() {
++      if (recorded) return;
++      recorded = true;
++      const ok = res.writableFinished && res.statusCode < 400;
++      counts[ok ? "success" : "failed"]++;
++      counts.seconds += Number(process.hrtime.bigint() - start) / 1e9;
++    }
++    res.once("finish", record);
++    res.once("close", record);
++    next();
++  };
++}
++
++export function metrics(req, res) {
++  const lines = ["# TYPE flatmate_match_requests_total counter"];
++  for (const [operation, counts] of operations) {
++    for (const outcome of ["success", "failed"]) {
++      lines.push(`flatmate_match_requests_total{operation="${operation}",outcome="${outcome}"} ${counts[outcome]}`);
++    }
++  }
++  lines.push("# TYPE flatmate_match_duration_seconds_total counter");
++  for (const [operation, counts] of operations) {
++    lines.push(`flatmate_match_duration_seconds_total{operation="${operation}"} ${counts.seconds}`);
++  }
++  res.set("Content-Type", "text/plain; version=0.0.4; charset=utf-8").send(lines.join("\n") + "\n");
++}
+diff --git a/views/groups.ejs b/views/groups.ejs
+new file mode 100644
+--- /dev/null
++++ b/views/groups.ejs
+@@ -0,0 +1,26 @@
++<% layout("/layout/boilerplate.ejs") -%>
++<main class="container py-5">
++  <h1>Find your 3BHK group</h1>
++  <p>Try your preferences against six fictional student profiles. Each flatmate pays one third of the rent and travels the same route to campus.</p>
++  <% if (error) { %><p role="alert" class="alert alert-danger"><%= error %></p><% } %>
++  <form method="post" action="/groups" class="row g-3 mb-4">
++    <% for (const [key, label] of [["rent","Flat rent (₹ per month)"],["minutes","Flat to campus (minutes)"],["budget","Your monthly rent budget (₹)"],["commute","Your maximum commute (minutes)"]]) { %>
++      <label class="col-md-3"><%= label %><input class="form-control" type="number" name="<%= key %>" min="1" required value="<%= values[key] %>"></label>
++    <% } %>
++    <% for (const f of factors) { %>
++      <label class="col-md-4"><%= f.label %><select class="form-select" name="<%= f.key %>">
++        <% f.options.forEach((option, i) => { %><option value="<%= i %>" <%= values[f.key] === i ? "selected" : "" %>><%= option %></option><% }) %>
++      </select></label>
++    <% } %>
++    <div><button class="btn btn-danger">Find my group</button></div>
++  </form>
++  <% if (result) { %>
++    <h2><%= result.names.join(" + ") %></h2>
++    <p><strong><%= result.score %>% group compatibility</strong> is the lowest of the three pair scores. We chose the eligible group with the highest such score, using the total as a tie-breaker.</p>
++    <% for (const pair of result.pairs) { %>
++      <details class="border rounded p-2 mb-2"><summary><%= pair.names.join(" + ") %> · <%= pair.score %>%</summary>
++        <ul><% for (const r of pair.reasons) { %><li><%= r.label %> · <%= r.left %> / <%= r.right %> · <%= r.points %> of <%= r.weight %> points</li><% } %></ul>
++      </details>
++    <% } %>
++  <% } else if (submitted) { %><p role="status">No trio fits this rent and commute. Try a lower rent or a shorter trip.</p><% } %>
++</main>
+diff --git a/views/includes/navbar.ejs b/views/includes/navbar.ejs
+--- a/views/includes/navbar.ejs
++++ b/views/includes/navbar.ejs
+@@ -43,6 +43,8 @@
+           </a>
+         </li>
+ 
++        <li class="nav-item"><a class="nav-link px-3" href="/groups">3BHK groups</a></li>
++
+         <% if (!currUser) { %>
+         <li class="nav-item">
+           <a href="/user/login" class="nav-link px-3">Login</a>

@@ -7,11 +7,16 @@ import reviewRoute from "./routes/reviewRoute.js";
 import userRoute from "./routes/userRoute.js";
 import chatRoute from "./routes/chatRoute.js";
 import aiRoute from "./routes/aiRoute.js";
+import groupRoute from "./routes/groupRoute.js";
+import { metrics } from "./utils/matchMetrics.js";
 import { createServer } from "http";
 import { initSocket } from "./utils/socket.js";
 
 const server = createServer(app);
 initSocket(server);
+
+if (process.env.ENABLE_MATCH_METRICS === "true") app.get("/metrics", metrics);
+app.use("/groups", groupRoute);
 
 // Routes
 app.get("/", (req, res) => {

@@ -4,6 +4,8 @@ import { renderChatbot, queryListings } from "../controller/ai.controller.js";
 import { aiQueryValidation } from "../schemaValidation.js";
 import ErrorHandlingExpress from "../utils/ErrorHandling.js";
 
+import { observeMatch } from "../utils/matchMetrics.js";
+
 const router = express.Router();
 
 const validateAiQuery = (req, res, next) => {
@@ -16,6 +18,6 @@ const validateAiQuery = (req, res, next) => {
 };
 
 router.get("/", renderChatbot);
-router.post("/query", validateAiQuery, queryListings);
+router.post("/query", observeMatch("listing_search"), validateAiQuery, queryListings);
 
 export default router;
